@@ -9,7 +9,12 @@ from collections import Counter
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ContextTypes
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+# Логирование с полными датами и понятным форматом
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s | %(levelname)s | %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+)
 logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -30,9 +35,6 @@ logger.info("🔑 SECRET_KEY: " + ("Установлен" if SECRET_KEY else "Н
 LECTURE_PRICE = 1599.00
 LECTURE_YOUTUBE_URL = "https://youtu.be/GBZ4Zd2Yojk"
 
-# ID чата для уведомлений об аналитике теста (твой Telegram ID)
-ADMIN_CHAT_ID = 282241753
-
 # ===================== ОПИСАНИЕ ЛЕКЦИИ =====================
 LECTURE_DESCRIPTION = """🎥 *«Здоровые отношения с деньгами: взращиваем 6 навыков психической устойчивости»*
 
@@ -51,7 +53,7 @@ LECTURE_DESCRIPTION = """🎥 *«Здоровые отношения с день
 
 🎁 *Бонус:* промт для ИИ — твой личный дневник финансовой стабильности и помощник по психической устойчивости."""
 
-# ===================== ОПИСАНИЕ ПРОМТА (бонус после оплаты) =====================
+# ===================== ОПИСАНИЕ ПРОМТА =====================
 PROMPT_BONUS_TEXT = """🎁 *Твой бонус — промт для ИИ*
 
 Это твой личный дневник финансовой стабильности и помощник по психической устойчивости.
@@ -65,7 +67,7 @@ PROMPT_BONUS_TEXT = """🎁 *Твой бонус — промт для ИИ*
 
 Скопируй файл в любой свой ИИ (ChatGPT, Claude и т.д.) — и он станет твоим помощником."""
 
-# ===================== ТЕСТ: «КАКИЕ У ТЕБЯ ОТНОШЕНИЯ С ДЕНЬГАМИ?» =====================
+# ===================== ТЕСТ =====================
 TEST_INTRO = (
     "🎯 *Тест: «Какие у тебя отношения с деньгами?»*\n\n"
     "Ответь честно. 8 вопросов — и ты узнаешь свой ведущий тип, его сильную сторону и слепую зону."
@@ -168,7 +170,7 @@ RESULTS = {
     ),
 }
 
-# ===================== ПРОМТ (полный текст, отдаётся файлом) =====================
+# ===================== ПРОМТ =====================
 PROMPT_FULL = """Ты — мой личный дневник денег и помощник по психической устойчивости. Твоя задача — не просто считать расходы, а помогать мне видеть, почему, как и куда уходят деньги, какие эмоции и потребности за этим стоят, и сопровождать меня к моим финансовым целям.
 
 Твои принципы:
@@ -326,12 +328,12 @@ def get_payment_status(payment_id):
         logger.error(f"❌ Ошибка проверки платежа: {e}")
         return None
 
-# ===================== УВЕДОМЛЕНИЯ ТЕБЕ В ТГ =====================
-async def notify_admin(context: ContextTypes.DEFAULT_TYPE, text: str):
-    try:
-        await context.bot.send_message(chat_id=ADMIN_CHAT_ID, text=text, parse_mode="Markdown")
-    except Exception as e:
-        logger.error(f"⚠️ Не удалось отправить уведомление админу: {e}")
+# ===================== ВСПОМОГАТЕЛЬНОЕ ДЛЯ ЛОГОВ =====================
+def user_tag(user):
+    """Короткая метка пользователя для логов."""
+    username = f"@{user.username}" if user.username else "без_username"
+    name = user.first_name or "без_имени"
+    return f"user_id={user.id} {username} ({name})"
 
 # ===================== КЛАВИАТУРЫ =====================
 def get_test_keyboard(q_idx):
@@ -350,7 +352,7 @@ def get_result_keyboard():
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
     user = update.effective_user
-    logger.info(f"📊 НОВЫЙ ПОЛЬЗОВАТЕЛЬ: {user.first_name} | ID: {user.id}")
+    logger.info(f"👤 [START] {user_tag(user)} — нажал /start")
     keyboard = [
         [InlineKeyboardButton("🧠 Тест: «Какие у тебя отношения с деньгами?»", callback_data="start_test")],
         [InlineKeyboardButton(f"🎥 Приобрести лекцию — {int(LECTURE_PRICE)} ₽", callback_data="show_lecture")],
@@ -360,9 +362,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def show_test_intro(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
-    logger.info(f"📊 СТАРТ ТЕСТА: user={user.id} (@{user.username or 'без юзернейма'})")
-    await notify_admin(context, f"📊 *СТАРТ ТЕСТА*\n\n👤 {user.first_name} (@{user.username or 'без юзернейма'})\n🆔 {user.id}")
-
+    logger.info(f"🎯 [TEST_START] {user_tag(user)} — открыл тест")
     keyboard = [[InlineKeyboardButton("Начать тест", callback_data="begin_test")]]
     await update.callback_query.answer()
     await update.callback_query.edit_message_text(
@@ -380,7 +380,7 @@ async def handle_test_answer(update: Update, context: ContextTypes.DEFAULT_TYPE)
     context.user_data.setdefault("test_answers", []).append(letter)
 
     user = update.effective_user
-    logger.info(f"📝 ТЕСТ ОТВЕТ: user={user.id} q={q_idx + 1}/{len(QUESTIONS)}")
+    logger.info(f"📝 [TEST_ANSWER] {user_tag(user)} — ответил на вопрос {q_idx + 1}/{len(QUESTIONS)} (буква {letter})")
 
     next_q = q_idx + 1
     if next_q < len(QUESTIONS):
@@ -409,8 +409,8 @@ async def show_test_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
         winner = q8_letter if q8_letter in top_letters else top_letters[0]
 
     user = update.effective_user
-    logger.info(f"✅ ТЕСТ ЗАВЕРШЕН: user={user.id} result={winner}")
-    await notify_admin(context, f"✅ *ТЕСТ ЗАВЕРШЕН*\n\n👤 {user.first_name} (@{user.username or 'без юзернейма'})\n🆔 {user.id}\n🏷 Тип: *{winner}*")
+    logger.info(f"🏆 [TEST_FINISH] {user_tag(user)} — результат: {winner}")
+    logger.info(f"🏆 [TEST_FINISH] Все ответы: {''.join(answers)}")
 
     await update.callback_query.answer()
     await update.callback_query.edit_message_text(
@@ -423,7 +423,7 @@ async def show_test_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def show_lecture(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
-    logger.info(f"📊 ПРОСМОТР ЛЕКЦИИ: {user.first_name} | ID: {user.id}")
+    logger.info(f"🎥 [LECTURE_VIEW] {user_tag(user)} — открыл описание лекции")
     keyboard = [[InlineKeyboardButton(f"💳 Купить — {int(LECTURE_PRICE)} ₽", callback_data="pay_lecture")]]
     await update.callback_query.answer()
     await update.callback_query.edit_message_text(
@@ -439,7 +439,7 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.callback_query.answer("⚠️ Оплата временно недоступна.", show_alert=True)
         return
     user = update.effective_user
-    logger.info(f"💳 ЗАПРОС ОПЛАТЫ: {user.first_name} | ID: {user.id}")
+    logger.info(f"💳 [PAYMENT_START] {user_tag(user)} — нажал «Купить»")
     await update.callback_query.answer()
     try:
         payment_url, payment_id = create_payment(
@@ -447,6 +447,7 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         if payment_url and payment_id:
             context.user_data["payment_id"] = payment_id
+            logger.info(f"💳 [PAYMENT_CREATED] {user_tag(user)} — payment_id={payment_id}")
             await update.callback_query.message.reply_text(
                 f"🔗 *Оплата лекции — {int(LECTURE_PRICE)} ₽*\n\nПосле оплаты нажми «Проверить оплату».",
                 reply_markup=InlineKeyboardMarkup([
@@ -462,6 +463,7 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="Markdown"
             )
         else:
+            logger.error(f"❌ [PAYMENT_ERROR] {user_tag(user)} — не удалось создать платёж")
             await update.callback_query.message.reply_text("⚠️ Не удалось создать платёж. Попробуй позже.")
     except Exception as e:
         logger.error(f"❌ Ошибка создания платежа: {e}")
@@ -469,14 +471,16 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def check_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
     payment_id = context.user_data.get("payment_id")
+    user = update.effective_user
     if not payment_id:
         await update.callback_query.answer("⚠️ Платёж не найден.", show_alert=True)
         return
-    user = update.effective_user
-    logger.info(f"🔄 ПРОВЕРКА ОПЛАТЫ: {user.first_name} | ID: {user.id}")
+    logger.info(f"🔄 [PAYMENT_CHECK] {user_tag(user)} — проверяет оплату payment_id={payment_id}")
     status = get_payment_status(payment_id)
+    logger.info(f"🔄 [PAYMENT_CHECK] {user_tag(user)} — статус: {status}")
     if status == "succeeded":
         await update.callback_query.answer("✅ Оплата подтверждена!", show_alert=True)
+        logger.info(f"💰 [PAYMENT_OK] {user_tag(user)} — оплата подтверждена")
         await send_lecture_and_prompt(update, context)
     elif status == "pending":
         await update.callback_query.answer("⏳ Ещё обрабатывается. Попробуй через минуту.", show_alert=True)
@@ -497,8 +501,7 @@ async def send_lecture_and_prompt(update: Update, context: ContextTypes.DEFAULT_
             ]),
             parse_mode="Markdown"
         )
-        logger.info(f"✅ ЛЕКЦИЯ ВЫДАНА: {user.first_name} | ID: {user.id}")
-        await notify_admin(context, f"💰 *ОПЛАТА ЛЕКЦИИ*\n\n👤 {user.first_name} (@{user.username or 'без юзернейма'})\n🆔 {user.id}")
+        logger.info(f"✅ [LECTURE_SENT] {user_tag(user)} — ссылка на лекцию отправлена")
 
         await asyncio.sleep(0.5)
 
@@ -507,7 +510,7 @@ async def send_lecture_and_prompt(update: Update, context: ContextTypes.DEFAULT_
         await asyncio.sleep(0.5)
 
         prompt_bytes = PROMPT_FULL.encode('utf-8')
-        logger.info(f"📄 Отправка промта файлом: {len(PROMPT_FULL)} символов, {len(prompt_bytes)} байт")
+        logger.info(f"📄 [PROMPT_SENT] {user_tag(user)} — отправка файла: {len(PROMPT_FULL)} символов, {len(prompt_bytes)} байт")
         file_like = io.BytesIO(prompt_bytes)
         file_like.name = "promt.txt"
         await message.reply_document(
@@ -515,7 +518,7 @@ async def send_lecture_and_prompt(update: Update, context: ContextTypes.DEFAULT_
             filename="promt.txt",
             caption="📄 Сохрани файл и скопируй его в любой свой ИИ."
         )
-        logger.info(f"✅ ПРОМТ ОТПРАВЛЕН: {user.first_name} | ID: {user.id}")
+        logger.info(f"✅ [PROMPT_SENT] {user_tag(user)} — промт отправлен полностью")
 
     except Exception as e:
         logger.error(f"❌ Ошибка при выдаче материалов: {e}")
@@ -531,6 +534,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if data == "begin_test":
         context.user_data["test_answers"] = []
+        user = update.effective_user
+        logger.info(f"▶️ [TEST_BEGIN] {user_tag(user)} — начал отвечать на вопросы")
         await update.callback_query.answer()
         await update.callback_query.edit_message_text(
             QUESTIONS[0]["text"], reply_markup=get_test_keyboard(0)
