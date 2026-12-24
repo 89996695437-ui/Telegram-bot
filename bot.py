@@ -335,8 +335,7 @@ def get_payment_status(payment_id):
 # ===================== ВСПОМОГАТЕЛЬНОЕ ДЛЯ ЛОГОВ =====================
 def user_tag(user):
     username = f"@{user.username}" if user.username else "без_username"
-    name = user.first_name or "без_имени"
-    return f"user_id={user.id} {username} ({name})"
+    return f"user_id={user.id} {username}"
 
 # ===================== КЛАВИАТУРЫ =====================
 def get_test_keyboard(q_idx):
@@ -354,8 +353,6 @@ def get_result_keyboard():
 # ===================== ХЕНДЛЕРЫ =====================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
-    user = update.effective_user
-    logger.info(f"👤 [START] {user_tag(user)} — нажал /start")
     keyboard = [
         [InlineKeyboardButton("🧠 Тест: «Какой у тебя тип отношений с деньгами при нарциссической травме?»", callback_data="start_test")],
         [InlineKeyboardButton(f"🎥 Приобрести лекцию — {int(LECTURE_PRICE)} ₽", callback_data="show_lecture")],
@@ -364,8 +361,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def show_test_intro(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    logger.info(f"🎯 [TEST_START] {user_tag(user)} — открыл тест")
     keyboard = [[InlineKeyboardButton("Начать тест", callback_data="begin_test")]]
     await update.callback_query.answer()
     await update.callback_query.edit_message_text(
@@ -381,9 +376,6 @@ async def handle_test_answer(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     letter = QUESTIONS[q_idx]["options"][opt_idx][1]
     context.user_data.setdefault("test_answers", []).append(letter)
-
-    user = update.effective_user
-    logger.info(f"📝 [TEST_ANSWER] {user_tag(user)} — ответил на вопрос {q_idx + 1}/{len(QUESTIONS)} (буква {letter})")
 
     next_q = q_idx + 1
     if next_q < len(QUESTIONS):
@@ -412,8 +404,7 @@ async def show_test_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
         winner = q8_letter if q8_letter in top_letters else top_letters[0]
 
     user = update.effective_user
-    logger.info(f"🏆 [TEST_FINISH] {user_tag(user)} — результат: {winner}")
-    logger.info(f"🏆 [TEST_FINISH] Все ответы: {''.join(answers)}")
+    logger.info(f"[TEST_RESULT] {user_tag(user)} — результат: {winner}")
 
     await update.callback_query.answer()
     await update.callback_query.edit_message_text(
@@ -426,7 +417,7 @@ async def show_test_result(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def show_lecture(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
-    logger.info(f"🎥 [LECTURE_VIEW] {user_tag(user)} — открыл описание лекции")
+    logger.info(f"[LECTURE_CLICK] {user_tag(user)} — нажал на лекцию")
     keyboard = [[InlineKeyboardButton(f"💳 Купить — {int(LECTURE_PRICE)} ₽", callback_data="pay_lecture")]]
     await update.callback_query.answer()
     await update.callback_query.edit_message_text(
@@ -442,7 +433,6 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.callback_query.answer("⚠️ Оплата временно недоступна.", show_alert=True)
         return
     user = update.effective_user
-    logger.info(f"💳 [PAYMENT_START] {user_tag(user)} — нажал «Купить»")
     await update.callback_query.answer()
     try:
         payment_url, payment_id = create_payment(
@@ -450,7 +440,6 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         if payment_url and payment_id:
             context.user_data["payment_id"] = payment_id
-            logger.info(f"💳 [PAYMENT_CREATED] {user_tag(user)} — payment_id={payment_id}")
             await update.callback_query.message.reply_text(
                 f"🔗 *Оплата лекции — {int(LECTURE_PRICE)} ₽*\n\nПосле оплаты нажми «Проверить оплату».",
                 reply_markup=InlineKeyboardMarkup([
@@ -466,7 +455,6 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode="Markdown"
             )
         else:
-            logger.error(f"❌ [PAYMENT_ERROR] {user_tag(user)} — не удалось создать платёж")
             await update.callback_query.message.reply_text("⚠️ Не удалось создать платёж. Попробуй позже.")
     except Exception as e:
         logger.error(f"❌ Ошибка создания платежа: {e}")
@@ -474,16 +462,12 @@ async def start_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def check_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
     payment_id = context.user_data.get("payment_id")
-    user = update.effective_user
     if not payment_id:
         await update.callback_query.answer("⚠️ Платёж не найден.", show_alert=True)
         return
-    logger.info(f"🔄 [PAYMENT_CHECK] {user_tag(user)} — проверяет оплату payment_id={payment_id}")
     status = get_payment_status(payment_id)
-    logger.info(f"🔄 [PAYMENT_CHECK] {user_tag(user)} — статус: {status}")
     if status == "succeeded":
         await update.callback_query.answer("✅ Оплата подтверждена!", show_alert=True)
-        logger.info(f"💰 [PAYMENT_OK] {user_tag(user)} — оплата подтверждена")
         await send_lecture_and_prompt(update, context)
     elif status == "pending":
         await update.callback_query.answer("⏳ Ещё обрабатывается. Попробуй через минуту.", show_alert=True)
@@ -494,6 +478,7 @@ async def check_payment(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def send_lecture_and_prompt(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.callback_query.message
     user = update.effective_user
+    logger.info(f"[PURCHASE] {user_tag(user)} — купил лекцию")
     try:
         await message.reply_text(
             "🎉 *Оплата прошла успешно!*\n\n"
@@ -504,7 +489,6 @@ async def send_lecture_and_prompt(update: Update, context: ContextTypes.DEFAULT_
             ]),
             parse_mode="Markdown"
         )
-        logger.info(f"✅ [LECTURE_SENT] {user_tag(user)} — ссылка на лекцию отправлена")
 
         await asyncio.sleep(0.5)
 
@@ -513,7 +497,6 @@ async def send_lecture_and_prompt(update: Update, context: ContextTypes.DEFAULT_
         await asyncio.sleep(0.5)
 
         prompt_bytes = PROMPT_FULL.encode('utf-8')
-        logger.info(f"📄 [PROMPT_SENT] {user_tag(user)} — отправка файла: {len(PROMPT_FULL)} символов, {len(prompt_bytes)} байт")
         file_like = io.BytesIO(prompt_bytes)
         file_like.name = "promt.txt"
         await message.reply_document(
@@ -521,8 +504,6 @@ async def send_lecture_and_prompt(update: Update, context: ContextTypes.DEFAULT_
             filename="promt.txt",
             caption="📄 Сохрани файл и скопируй его в любой свой ИИ."
         )
-        logger.info(f"✅ [PROMPT_SENT] {user_tag(user)} — промт отправлен полностью")
-
     except Exception as e:
         logger.error(f"❌ Ошибка при выдаче материалов: {e}")
 
@@ -530,15 +511,15 @@ async def send_lecture_and_prompt(update: Update, context: ContextTypes.DEFAULT_
 # ===================== ГЛАВНЫЙ ОБРАБОТЧИК =====================
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     data = update.callback_query.data
+    user = update.effective_user
 
     if data == "start_test":
+        logger.info(f"[TEST_START] {user_tag(user)} — начал тест")
         await show_test_intro(update, context)
         return
 
     if data == "begin_test":
         context.user_data["test_answers"] = []
-        user = update.effective_user
-        logger.info(f"▶️ [TEST_BEGIN] {user_tag(user)} — начал отвечать на вопросы")
         await update.callback_query.answer()
         await update.callback_query.edit_message_text(
             QUESTIONS[0]["text"], reply_markup=get_test_keyboard(0)
